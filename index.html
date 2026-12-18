@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Sphere PingPong - Circular Arena</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div id="app-container">
+    <!-- MODE SELECT SCREEN -->
+    <div id="mode-screen" class="screen active">
+      <div class="glow-orb orb-1"></div>
+      <div class="glow-orb orb-2"></div>
+      
+      <div class="menu-card">
+        <div class="sphere-icon-wrapper">
+          <div class="sphere-3d-preview"></div>
+        </div>
+        <h1 class="game-title">SPHERE PINGPONG</h1>
+        <p class="subtitle">CIRCULAR ARENA COMBAT</p>
+        <p class="description">Master the 360° orbital pong physics inside the holographic sphere court.</p>
+
+        <div class="button-group">
+          <button id="btn-player-cpu" class="btn btn-player">
+            <span class="btn-icon">👤</span>
+            <span class="btn-text">
+              <strong>PLAYER VS CPU</strong>
+              <small>Take control of the Cyan arc paddle</small>
+            </span>
+            <span class="btn-badge">P1</span>
+          </button>
+
+          <button id="btn-online" class="btn btn-online">
+            <span class="btn-icon">🌐</span>
+            <span class="btn-text">
+              <strong>ONLINE MULTIPLAYER (1V1)</strong>
+              <small>Play real-time against phone or friend</small>
+            </span>
+            <span class="btn-badge live-badge">LIVE</span>
+          </button>
+
+          <button id="btn-cpu-cpu" class="btn btn-cpu">
+            <span class="btn-icon">🤖</span>
+            <span class="btn-text">
+              <strong>CPU VS CPU</strong>
+              <small>Spectator mode with automated AI duels</small>
+            </span>
+            <span class="btn-badge">AUTO</span>
+          </button>
+        </div>
+
+        <div class="difficulty-picker">
+          <label>AI DIFFICULTY (FOR CPU MODES):</label>
+          <div class="radio-chips">
+            <button class="chip" data-diff="easy">RELAXED</button>
+            <button class="chip active" data-diff="normal">STANDARD</button>
+            <button class="chip" data-diff="hard">EXTREME</button>
+          </div>
+        </div>
+
+        <div class="instructions-hint">
+          <span>🎮 Controls: Touch / Drag along circle arc, Mouse, or [W/S] / [↑/↓] Keys</span>
+        </div>
+      </div>
+
+      <!-- ONLINE LOBBY MODAL -->
+      <div id="online-modal" class="modal-backdrop">
+        <div class="modal-card">
+          <div class="modal-header">
+            <h3>🌐 CROSS-PLATFORM P2P ARENA</h3>
+            <button id="btn-close-modal" class="close-btn">&times;</button>
+          </div>
+
+          <div id="modal-view-main" class="modal-body">
+            <button id="btn-create-room" class="btn btn-online-action">
+              <span>➕ HOST P2P MATCH</span>
+              <small>Phone acts as host; get 4-digit code (Zero Laptop Server!)</small>
+            </button>
+
+            <button id="btn-quick-match" class="btn btn-online-action">
+              <span>⚡ AUTO MATCHMAKING</span>
+              <small>Auto-pair with any online Android or iPhone</small>
+            </button>
+
+            <div class="divider-or"><span>OR JOIN HOST WITH CODE</span></div>
+
+            <div class="join-room-row">
+              <input type="text" id="input-room-code" placeholder="4-DIGIT CODE" maxlength="6" />
+              <button id="btn-join-room" class="btn btn-join">JOIN</button>
+            </div>
+            <div id="online-error" class="error-msg"></div>
+          </div>
+
+          <div id="modal-view-waiting" class="modal-body" style="display: none;">
+            <div class="loading-spinner"></div>
+            <h4 id="waiting-title">INITIALIZING P2P DIRECT CHANNEL...</h4>
+            <div id="room-code-display" class="room-code-display" style="display: none;">
+              <span>SHARE ROOM CODE WITH OTHER PHONE:</span>
+              <strong id="display-code-text">----</strong>
+            </div>
+            <p id="waiting-hint" class="waiting-hint">Waiting for other player on Android, iPhone, or browser...</p>
+            <button id="btn-cancel-match" class="btn btn-small btn-cancel">CANCEL</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- GAMEPLAY SCREEN -->
+    <div id="game-screen" class="screen">
+      <!-- HEADER HUD -->
+      <header class="game-hud">
+        <div class="hud-left">
+          <button id="btn-back" class="icon-btn" title="Back to Menu">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+              <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>
+            </svg>
+            <span>MENU</span>
+          </button>
+          <div class="mode-tag" id="hud-mode-text">PLAYER VS CPU</div>
+        </div>
+
+        <!-- SCOREBOARD -->
+        <div class="scoreboard">
+          <div class="score-player left-side">
+            <span class="player-label" id="label-p1">YOU</span>
+            <span class="player-score" id="score-p1">0</span>
+          </div>
+          <div class="vs-divider">
+            <span class="vs-text">VS</span>
+            <span class="rally-counter" id="rally-text">RALLY: 0</span>
+          </div>
+          <div class="score-player right-side">
+            <span class="player-label" id="label-p2">CPU</span>
+            <span class="player-score" id="score-p2">0</span>
+          </div>
+        </div>
+
+        <div class="hud-right">
+          <div id="ping-badge" class="ping-badge" style="display: none;">
+            <span class="ping-dot"></span>
+            <span id="ping-text">-- ms</span>
+          </div>
+          <button id="btn-sound" class="icon-btn" title="Toggle Sound">
+            <span id="sound-icon">🔊</span>
+          </button>
+          <button id="btn-pause" class="icon-btn" title="Pause Game">
+            <span id="pause-icon">⏸</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- CANVAS ARENA -->
+      <main class="canvas-wrapper" id="canvas-container">
+        <canvas id="game-canvas"></canvas>
+        <div id="hit-feedback" class="hit-feedback"></div>
+        <div id="countdown-overlay" class="countdown-overlay" style="display: none;">3</div>
+        <div id="online-toast" class="online-toast" style="display: none;"></div>
+      </main>
+
+      <!-- CONTROLS FOOTER -->
+      <footer class="game-footer">
+        <div class="controls-guide">
+          <span class="guide-tag">🎯 CONTROL:</span>
+          <span>Drag along circle / Mouse cursor / Keys: <b>[W/S]</b> or <b>[↑/↓]</b></span>
+        </div>
+        <div class="footer-actions">
+          <button id="btn-restart" class="btn btn-small btn-restart">
+            🔄 RESTART MATCH
+          </button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <script src="peerjs.min.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
