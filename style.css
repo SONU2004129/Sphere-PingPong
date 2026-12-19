@@ -1,6 +1,6 @@
 :root {
   --bg-color: #06080e;
-  --bg-card: rgba(13, 18, 30, 0.85);
+  --bg-card: rgba(13, 18, 30, 0.95);
   --p1-cyan: #00e5ff;
   --p1-cyan-glow: rgba(0, 229, 255, 0.6);
   --p2-red: #ff1744;
@@ -85,6 +85,12 @@ html, body {
   animation-delay: -4s;
 }
 
+#mode-screen:not(.active) .sphere-3d-preview,
+#mode-screen:not(.active) .glow-orb,
+#mode-screen:not(.active) .live-badge {
+  animation-play-state: paused;
+}
+
 @keyframes floatOrb {
   0% { transform: translate(0, 0) scale(1); }
   100% { transform: translate(50px, 40px) scale(1.15); }
@@ -149,7 +155,6 @@ html, body {
   width: 100%;
   max-width: 520px;
   background: var(--bg-card);
-  backdrop-filter: blur(20px);
   border: 1px solid var(--border-glass);
   border-radius: 28px;
   padding: 40px 32px;
@@ -354,8 +359,7 @@ html, body {
   align-items: center;
   justify-content: space-between;
   padding: 8px 20px;
-  background: rgba(6, 10, 20, 0.85);
-  backdrop-filter: blur(15px);
+  background: rgba(6, 10, 20, 0.95);
   border-bottom: 1px solid var(--border-glass);
   z-index: 20;
 }
@@ -475,6 +479,7 @@ html, body {
 }
 
 #game-canvas {
+  will-change: transform;
   position: absolute;
   top: 0;
   left: 0;
@@ -598,6 +603,13 @@ html, body {
 }
 
 /* Responsive adjustments */
+@media (max-width: 900px), (pointer: coarse) {
+  .glow-orb { animation: none; filter: none; }
+  .orb-1 { background: radial-gradient(circle, var(--p1-cyan), transparent 70%); }
+  .orb-2 { background: radial-gradient(circle, var(--p2-red), transparent 70%); }
+  #arena-size-slider, #speed-slider { filter: none; }
+}
+
 @media (max-width: 1050px) {
   .game-footer {
     justify-content: center;
@@ -717,8 +729,7 @@ html, body {
   left: 0;
   width: 100%;
   height: 100%;
-  background: rgba(4, 7, 14, 0.85);
-  backdrop-filter: blur(14px);
+  background: rgba(4, 7, 14, 0.95);
   z-index: 100;
   display: none;
   align-items: center;

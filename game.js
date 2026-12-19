@@ -167,8 +167,6 @@
         if (p.active) {
           ctx.globalAlpha = p.alpha;
           ctx.fillStyle = p.color;
-          ctx.shadowColor = p.color;
-          ctx.shadowBlur = 8;
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
           ctx.fill();
@@ -179,6 +177,17 @@
   }
 
   // --- GAME CONSTANTS & MODES ---
+  const PEER_INTERVAL_MS = 1000 / 40;
+
+  function canvasPixelRatio() {
+    const mobile = window.matchMedia('(max-width: 900px), (pointer: coarse)').matches;
+    return Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2);
+  }
+
+  function setText(element, text) {
+    if (element.textContent !== text) element.textContent = text;
+  }
+
   const GameMode = {
     PLAYER_VS_CPU: 'PLAYER_VS_CPU',
     CPU_VS_CPU: 'CPU_VS_CPU',
@@ -247,7 +256,8 @@
       this.speedValue = document.getElementById('speed-value');
       this.speedDown = document.getElementById('btn-speed-down');
       this.speedUp = document.getElementById('btn-speed-up');
-      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.dpr = canvasPixelRatio();
+      this.ballSprite = document.createElement('canvas');
 
       // Game state
       this.mode = GameMode.PLAYER_VS_CPU;
@@ -289,7 +299,6 @@
         minAngle: Math.PI - 0.94,
         maxAngle: Math.PI + 0.94,
         color: '#00e5ff',
-        glow: 'rgba(0, 229, 255, 0.7)'
       };
 
       // Right Paddle (Player 2 or CPU)
@@ -299,7 +308,6 @@
         minAngle: -0.94,
         maxAngle: 0.94,
         color: '#ff1744',
-        glow: 'rgba(255, 23, 68, 0.7)'
       };
 
       // Controls
@@ -327,6 +335,7 @@
 
       // Timing
       this.lastTime = performance.now();
+      this.loop = this.loop.bind(this);
 
       this.bindEvents();
       this.bindMultiplayerEvents();
@@ -834,7 +843,7 @@
       if (data.type === 'PONG') {
         const ping = Date.now() - data.t;
         this.pingMs = ping;
-        if (this.pingText) this.pingText.textContent = `${ping} ms`;
+        if (this.pingText) setText(this.pingText, `${ping} ms`);
         return;
       }
 
@@ -871,12 +880,7 @@
           this.leftPaddle.targetAngle = data.p1;
         }
 
-        this.leftScore = data.score[0];
-        this.rightScore = data.score[1];
-        this.updateScoreboard();
-
-        this.rallyCount = data.rally;
-        this.rallyTextEl.textContent = `RALLY: ${this.rallyCount}`;
+        this.applyScore(data);
         return;
       }
 
@@ -1025,7 +1029,7 @@
       if (data.type === 'PONG') {
         const ping = Date.now() - data.t;
         this.pingMs = ping;
-        if (this.pingText) this.pingText.textContent = `${ping} ms`;
+        if (this.pingText) setText(this.pingText, `${ping} ms`);
         return;
       }
 
@@ -1077,12 +1081,7 @@
         }
 
         // Score update
-        this.leftScore = data.score[0];
-        this.rightScore = data.score[1];
-        this.updateScoreboard();
-
-        this.rallyCount = data.rally;
-        this.rallyTextEl.textContent = `RALLY: ${this.rallyCount}`;
+        this.applyScore(data);
         return;
       }
 
@@ -1228,7 +1227,7 @@
       this.speedMultiplier = multiplier;
       this.speedSlider.value = multiplier;
       this.speedSlider.setAttribute('aria-valuetext', multiplier.toFixed(1) + ' times');
-      this.speedValue.textContent = multiplier.toFixed(1) + 'x';
+      setText(this.speedValue, multiplier.toFixed(1) + 'x');
       this.speedDown.disabled = multiplier <= 0.5;
       this.speedUp.disabled = multiplier >= 2.5;
     }
@@ -1257,9 +1256,11 @@
       this.clampToArena(this.ball);
       this.clampToArena(this.targetBall);
       const label = Math.round(this.arenaScale * 100) + '%';
-      this.arenaSlider.value = this.arenaScale;
-      this.arenaSlider.setAttribute('aria-valuetext', label);
-      this.arenaValue.textContent = label;
+      if (this.arenaSlider.valueAsNumber !== this.arenaScale) this.arenaSlider.value = this.arenaScale;
+      if (this.arenaSlider.getAttribute('aria-valuetext') !== label) {
+        this.arenaSlider.setAttribute('aria-valuetext', label);
+        setText(this.arenaValue, label);
+      }
     }
 
     resizeCanvas() {
@@ -1268,7 +1269,9 @@
       const { width, height } = rect;
       if (!width || !height) return;
 
-      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = canvasPixelRatio();
+      if (this.canvas.width && this.cx * 2 === width && this.cy * 2 === height && this.dpr === dpr && this.spriteSize) return;
+      this.dpr = dpr;
       this.canvas.width = Math.floor(width * this.dpr);
       this.canvas.height = Math.floor(height * this.dpr);
 
@@ -1281,6 +1284,7 @@
       // Reserve space for the largest selectable ring.
       this.baseRadius = Math.min(width, height) * 0.485 / 1.15;
       this.ball.radius = Math.max(5, this.baseRadius * 0.035);
+      this.prepareBallSprite();
       this.setArenaSize(this.arenaScale);
     }
 
@@ -1331,7 +1335,7 @@
       this.ball.currentSpeed = this.ball.baseSpeed * this.speedMultiplier;
       this.ball.trail = [];
       this.rallyCount = 0;
-      this.rallyTextEl.textContent = `RALLY: 0`;
+      setText(this.rallyTextEl, 'RALLY: 0');
 
       const sign = Math.random() > 0.5 ? 1 : -1;
       const verticalVariation = sign * (0.35 + Math.random() * 0.6);
@@ -1342,9 +1346,21 @@
       this.ball.vy = Math.sin(angle) * this.ball.currentSpeed;
     }
 
+    applyScore({ score, rally }) {
+      if (this.leftScore !== score[0] || this.rightScore !== score[1]) {
+        this.leftScore = score[0];
+        this.rightScore = score[1];
+        this.updateScoreboard();
+      }
+      if (this.rallyCount !== rally) {
+        this.rallyCount = rally;
+        setText(this.rallyTextEl, `RALLY: ${rally}`);
+      }
+    }
+
     updateScoreboard(scoredSide = null) {
-      this.scoreP1El.textContent = this.leftScore;
-      this.scoreP2El.textContent = this.rightScore;
+      setText(this.scoreP1El, String(this.leftScore));
+      setText(this.scoreP2El, String(this.rightScore));
 
       if (scoredSide === 'left') {
         this.scoreP1El.classList.remove('score-bump');
@@ -1371,11 +1387,12 @@
       if (this.isRunning) return;
       this.isRunning = true;
       this.lastTime = performance.now();
-      requestAnimationFrame(this.loop.bind(this));
+      this.frameId = requestAnimationFrame(this.loop);
     }
 
     stopGame() {
       this.isRunning = false;
+      cancelAnimationFrame(this.frameId);
     }
 
     loop(currentTime) {
@@ -1383,7 +1400,7 @@
 
       const rawDt = (currentTime - this.lastTime) / 1000;
       this.lastTime = currentTime;
-      const dt = Math.min(rawDt, 0.033);
+      const dt = Math.max(0, Math.min(rawDt, 0.05));
 
       if (this.arenaRadius <= 20 || this.canvas.width <= 10) {
         this.resizeCanvas();
@@ -1394,7 +1411,7 @@
       }
       this.render();
 
-      requestAnimationFrame(this.loop.bind(this));
+      this.frameId = requestAnimationFrame(this.loop);
     }
 
     // --- GAME LOGIC UPDATE ---
@@ -1405,8 +1422,8 @@
         if (this.peerConn && this.isHost) {
           if (this.hostPlaying && this.peerConn.open) {
             this.updateBall(dt);
-            const now = Date.now();
-            if (now - this.lastInputSendTime >= 16) {
+            const now = this.lastTime;
+            if (now - this.lastInputSendTime >= PEER_INTERVAL_MS) {
               this.lastInputSendTime = now;
               const { x, y, vx, vy } = this.ball;
               const R = this.baseRadius;
@@ -1447,10 +1464,11 @@
           this.ball.trail.shift();
         }
 
-        // Send local input to server at 60 Hz
-        const now = Date.now();
+        // Keep interpolation at display rate while limiting peer traffic.
+        const now = this.lastTime;
+        const interval = this.peerConn?.open ? PEER_INTERVAL_MS : 16;
         const connection = this.peerConn?.open ? this.peerConn : this.ws;
-        if (now - this.lastInputSendTime >= 16 && (connection?.open || connection?.readyState === WebSocket.OPEN)) {
+        if (now - this.lastInputSendTime >= interval && (connection?.open || connection?.readyState === WebSocket.OPEN)) {
           this.lastInputSendTime = now;
           const myAngle = this.myRole === 'p1' ? this.leftPaddle.angle : this.rightPaddle.angle;
           connection.send(JSON.stringify({ type: 'INPUT', angle: parseFloat(myAngle.toFixed(4)) }));
@@ -1553,6 +1571,13 @@
         this.ball.trail.shift();
       }
 
+      // Consume the whole frame in small collision steps, even at maximum speed.
+      const maxTravel = Math.max(1, (this.arenaRadius - this.ball.radius) * 0.25);
+      const steps = Math.max(1, Math.ceil(this.ball.currentSpeed * dt / maxTravel));
+      for (let i = 0; i < steps; i++) this.advanceBall(dt / steps);
+    }
+
+    advanceBall(dt) {
       this.ball.x += this.ball.vx * dt;
       this.ball.y += this.ball.vy * dt;
 
@@ -1602,7 +1627,7 @@
         960 * this.speedMultiplier
       );
       this.rallyCount++;
-      this.rallyTextEl.textContent = `RALLY: ${this.rallyCount}`;
+      setText(this.rallyTextEl, `RALLY: ${this.rallyCount}`);
 
       const angularDiff = Math.atan2(Math.sin(hitAngle - paddle.angle), Math.cos(hitAngle - paddle.angle));
       const offset = Math.max(-1, Math.min(1, angularDiff / (this.paddleArcLength / 2)));
@@ -1742,8 +1767,6 @@
       ctx.save();
       ctx.lineWidth = 6;
       ctx.strokeStyle = '#ffffff';
-      ctx.shadowColor = '#ffffff';
-      ctx.shadowBlur = 10;
       ctx.beginPath();
       ctx.arc(0, 0, R, -Math.PI + this.goalSpan, -this.goalSpan);
       ctx.stroke();
@@ -1777,13 +1800,15 @@
       // Left Paddle (Cyan)
       ctx.save();
       ctx.strokeStyle = this.leftPaddle.color;
-      ctx.lineWidth = this.paddleThickness;
+      ctx.lineWidth = this.paddleThickness + 10;
       ctx.lineCap = 'round';
-      ctx.shadowColor = this.leftPaddle.glow;
-      ctx.shadowBlur = 18;
+      ctx.globalAlpha = 0.18;
 
       ctx.beginPath();
       ctx.arc(0, 0, R, this.leftPaddle.angle - halfArc, this.leftPaddle.angle + halfArc);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = this.paddleThickness;
       ctx.stroke();
       ctx.restore();
 
@@ -1799,13 +1824,15 @@
       // Right Paddle (Red)
       ctx.save();
       ctx.strokeStyle = this.rightPaddle.color;
-      ctx.lineWidth = this.paddleThickness;
+      ctx.lineWidth = this.paddleThickness + 10;
       ctx.lineCap = 'round';
-      ctx.shadowColor = this.rightPaddle.glow;
-      ctx.shadowBlur = 18;
+      ctx.globalAlpha = 0.18;
 
       ctx.beginPath();
       ctx.arc(0, 0, R, this.rightPaddle.angle - halfArc, this.rightPaddle.angle + halfArc);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = this.paddleThickness;
       ctx.stroke();
       ctx.restore();
 
@@ -1835,8 +1862,20 @@
         ctx.fill();
       }
 
-      // Ball glow
-      ctx.save();
+      const size = this.spriteSize;
+      ctx.drawImage(this.ballSprite, bx - size / 2, by - size / 2, size, size);
+    }
+
+    // Rasterize the glow and sphere only when the canvas geometry changes.
+    prepareBallSprite() {
+      const br = this.ball.radius;
+      const pixels = Math.ceil(br * 4.4 * this.dpr);
+      this.spriteSize = pixels / this.dpr;
+      this.ballSprite.width = this.ballSprite.height = pixels;
+      const ctx = this.ballSprite.getContext('2d');
+      ctx.scale(this.dpr, this.dpr);
+      const bx = this.spriteSize / 2;
+      const by = bx;
       const coronaGrad = ctx.createRadialGradient(bx, by, Math.max(1, br * 0.5), bx, by, Math.max(2, br * 2.2));
       coronaGrad.addColorStop(0, 'rgba(255, 255, 255, 0.45)');
       coronaGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
@@ -1860,12 +1899,9 @@
       sphereGrad.addColorStop(1, '#00838f');
 
       ctx.fillStyle = sphereGrad;
-      ctx.shadowColor = '#00e5ff';
-      ctx.shadowBlur = 14;
       ctx.beginPath();
       ctx.arc(bx, by, br, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
     }
   }
 
