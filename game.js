@@ -237,7 +237,16 @@
       // Arena Geometry
       this.cx = 300;
       this.cy = 300;
-      this.arenaRadius = 220;
+      this.baseRadius = 220;
+      this.arenaScale = 1;
+      this.arenaRadius = this.baseRadius;
+      this.arenaSlider = document.getElementById('arena-size-slider');
+      this.arenaValue = document.getElementById('arena-size-value');
+      this.speedMultiplier = 1;
+      this.speedSlider = document.getElementById('speed-slider');
+      this.speedValue = document.getElementById('speed-value');
+      this.speedDown = document.getElementById('btn-speed-down');
+      this.speedUp = document.getElementById('btn-speed-up');
       this.dpr = Math.min(window.devicePixelRatio || 1, 2);
 
       // Game state
@@ -295,7 +304,7 @@
 
       // Controls
       this.keys = { ArrowUp: false, ArrowDown: false, KeyW: false, KeyS: false };
-      this.pointerActive = false;
+      this.activePointer = null;
       this.goalSpan = 1.12;
 
       // Multiplayer Network State (WebSocket fallback)
@@ -309,7 +318,7 @@
       this.peer = null;
       this.peerConn = null;     // DataConnection to remote peer
       this.isHost = false;
-      this.hostRoom = null;     // BrowserGameRoom instance (host only)
+      this.hostPlaying = false;
       this.p2pPingInterval = null;
       this.p2pPingSentAt = 0;
       this.pingMs = 30;
@@ -335,6 +344,20 @@
     }
 
     bindEvents() {
+      this.speedSlider.addEventListener('input', () => this.changeSpeed(this.speedSlider.valueAsNumber));
+      this.speedDown.addEventListener('click', () => this.changeSpeed((this.speedMultiplier * 10 - 1) / 10));
+      this.speedUp.addEventListener('click', () => this.changeSpeed((this.speedMultiplier * 10 + 1) / 10));
+      this.arenaSlider.addEventListener('input', () => {
+        this.setArenaSize(this.arenaSlider.valueAsNumber);
+        if (this.mode !== GameMode.ONLINE_1V1) return;
+        const request = { type: 'SET_ARENA_SIZE', scale: this.arenaScale };
+        if (this.peerConn?.open) {
+          if (this.isHost) this.sendArenaSize();
+          else this.peerConn.send(JSON.stringify(request));
+        } else if (this.ws?.readyState === WebSocket.OPEN) {
+          this.ws.send(JSON.stringify(request));
+        }
+      });
       window.addEventListener('resize', () => this.resizeCanvas());
 
       document.getElementById('btn-player-cpu').addEventListener('click', () => {
@@ -388,6 +411,8 @@
       });
 
       window.addEventListener('keydown', (e) => {
+        if ((e.target === this.arenaSlider || e.target === this.speedSlider) && e.code.startsWith('Arrow')) return;
+        if ((e.target === this.speedDown || e.target === this.speedUp) && e.code === 'Space') return;
         if (e.code in this.keys) {
           this.keys[e.code] = true;
           e.preventDefault();
@@ -409,30 +434,32 @@
         const rect = this.canvas.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return;
 
-        const px = clientX - (rect.left + rect.width / 2);
-        const py = clientY - (rect.top + rect.height / 2);
-
-        const normY = Math.max(-1, Math.min(1, py / (this.arenaRadius * 0.85)));
+        // Pointer events use CSS pixels. The backing canvas already scales by DPR.
+        const px = ((clientX - rect.left) / rect.width - 0.5) * 2 * this.cx;
+        const py = ((clientY - rect.top) / rect.height - 0.5) * 2 * this.cy;
+        const offset = Math.asin(Math.max(-1, Math.min(1, py / this.arenaRadius)));
+        const angle = Math.max(-0.94, Math.min(0.94, offset));
 
         if (this.mode === GameMode.ONLINE_1V1) {
           if (this.myRole === 'p2') {
             // Player 2 controls right paddle: UP (negative py) -> negative angle
-            this.rightPaddle.targetAngle = normY * 0.94;
+            this.rightPaddle.targetAngle = angle;
           } else {
             // Player 1 controls left paddle: UP (negative py) -> angle increases towards maxAngle
-            this.leftPaddle.targetAngle = Math.PI - normY * 0.94;
+            this.leftPaddle.targetAngle = Math.PI - angle;
           }
         } else {
           // Offline Player vs CPU (Controls Left paddle)
           if (isDown || px <= 40) {
-            this.leftPaddle.targetAngle = Math.PI - normY * 0.94;
+            this.leftPaddle.targetAngle = Math.PI - angle;
           }
         }
 
-        this.pointerActive = isDown;
       };
 
       this.canvas.addEventListener('pointerdown', (e) => {
+        if (!e.isPrimary || this.activePointer !== null) return;
+        this.activePointer = e.pointerId;
         this.sound.init();
         try {
           this.canvas.setPointerCapture(e.pointerId);
@@ -441,26 +468,20 @@
       });
 
       this.canvas.addEventListener('pointermove', (e) => {
-        const isDown = e.buttons > 0 || e.pointerType === 'touch';
+        const isDown = e.pointerId === this.activePointer;
+        if (!isDown && (e.pointerType !== 'mouse' || this.activePointer !== null)) return;
         processPointer(e.clientX, e.clientY, isDown);
       });
 
       const endPointer = (e) => {
-        try {
-          this.canvas.releasePointerCapture(e.pointerId);
-        } catch (err) {}
-        this.pointerActive = false;
+        if (e.pointerId === this.activePointer) this.activePointer = null;
       };
 
       this.canvas.addEventListener('pointerup', endPointer);
       this.canvas.addEventListener('pointercancel', endPointer);
 
-      window.addEventListener('pointermove', (e) => {
-        if (this.pointerActive) {
-          processPointer(e.clientX, e.clientY, true);
-        }
-      });
-      window.addEventListener('pointerup', endPointer);
+      this.canvas.addEventListener('lostpointercapture', endPointer);
+      window.addEventListener('blur', () => { this.activePointer = null; });
     }
 
     // --- MULTIPLAYER LOBBY EVENT BINDINGS (P2P via PeerJS) ---
@@ -702,28 +723,32 @@
       conn.on('open', () => {
         this.waitingTitle.textContent = 'OPPONENT CONNECTED! STARTING...';
 
-        // Create the browser-side authoritative game room
-        this.hostRoom = new BrowserGameRoom(this);
+        // The host runs the same collision simulation as local games.
+        this.hostPlaying = false;
 
         // Tell guest their role
         conn.send(JSON.stringify({
-          type: 'ROOM_JOINED', role: 'p2', code: this.roomCode
+          type: 'ROOM_JOINED', role: 'p2', code: this.roomCode, r: this.arenaScale,
+          multiplier: this.speedMultiplier
         }));
 
         // Start countdown
+        this.onlineModal.classList.remove('active');
+        this.startOnlineMatch();
         setTimeout(() => {
-          this.onlineModal.classList.remove('active');
-          this.startOnlineMatch();
+          if (this.peerConn !== conn || !conn.open) return;
 
           let count = 3;
           const countdownTimer = setInterval(() => {
+            if (this.peerConn !== conn || !conn.open) return clearInterval(countdownTimer);
             const msg = { type: 'COUNTDOWN', count };
             this.handleP2PMessage(msg);
             conn.send(JSON.stringify(msg));
             count--;
             if (count < 0) {
               clearInterval(countdownTimer);
-              this.hostRoom.startGame();
+              this.resetBall(Math.random() > 0.5 ? 1 : -1);
+              this.hostPlaying = true;
             }
           }, 1000);
         }, 500);
@@ -732,9 +757,17 @@
       conn.on('data', (rawData) => {
         try {
           const data = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
-          // Guest sends INPUT and PING
-          if (data.type === 'INPUT' && this.hostRoom) {
-            this.hostRoom.p2Angle = data.angle;
+          if (this.peerConn !== conn) return;
+          if (data.type === 'SET_SPEED' && Number.isFinite(data.multiplier)) {
+            this.setSpeed(data.multiplier);
+            conn.send(JSON.stringify({ type: 'SPEED_UPDATE', multiplier: this.speedMultiplier }));
+          }
+          if (data.type === 'SET_ARENA_SIZE') {
+            this.setArenaSize(data.scale ?? data.r);
+            this.sendArenaSize();
+          }
+          if (data.type === 'INPUT' && Number.isFinite(data.angle)) {
+            this.rightPaddle.targetAngle = Math.max(-0.94, Math.min(0.94, data.angle));
           }
           if (data.type === 'PING') {
             conn.send(JSON.stringify({ type: 'PONG', t: data.t }));
@@ -743,6 +776,7 @@
       });
 
       conn.on('close', () => {
+        if (this.peerConn !== conn) return;
         this.showToast('Opponent disconnected!');
         setTimeout(() => {
           this.leaveMatch();
@@ -772,6 +806,7 @@
       });
 
       conn.on('close', () => {
+        if (this.peerConn !== conn) return;
         this.showToast('Host disconnected!');
         this.stopP2PPing();
         setTimeout(() => {
@@ -790,6 +825,12 @@
 
     // --- HANDLE P2P MESSAGES (same format as WebSocket) ---
     handleP2PMessage(data) {
+      if (data.type === 'SPEED_UPDATE' || data.type === 'ROOM_JOINED' || data.type === 'TICK') {
+        this.setSpeed(data.multiplier);
+      }
+      if (data.type === 'ARENA_SIZE' || data.type === 'ROOM_JOINED') {
+        this.setArenaSize(data.r ?? data.scale);
+      }
       if (data.type === 'PONG') {
         const ping = Date.now() - data.t;
         this.pingMs = ping;
@@ -812,7 +853,7 @@
       }
 
       if (data.type === 'TICK') {
-        const R = this.arenaRadius;
+        const R = this.baseRadius;
         const serverX = data.b.x * R;
         const serverY = data.b.y * R;
         const serverVx = data.b.vx * R;
@@ -900,13 +941,11 @@
         clearTimeout(this.matchmakingTimer);
         this.matchmakingTimer = null;
       }
-      if (this.hostRoom) {
-        this.hostRoom.cleanup();
-        this.hostRoom = null;
-      }
+      this.hostPlaying = false;
       if (this.peerConn) {
-        try { this.peerConn.close(); } catch (e) {}
+        const conn = this.peerConn;
         this.peerConn = null;
+        try { conn.close(); } catch (e) {}
       }
       if (this.peer) {
         try { this.peer.destroy(); } catch (e) {}
@@ -976,6 +1015,13 @@
     }
 
     handleWsMessage(data) {
+      if (data.type === 'SPEED_UPDATE' || data.type === 'MATCH_FOUND' || data.type === 'TICK') {
+        this.setSpeed(data.multiplier);
+      }
+      if (data.type === 'ARENA_SIZE' || data.type === 'MATCH_FOUND' ||
+          (data.type === 'TICK' && data.r !== this.arenaScale)) {
+        this.setArenaSize(data.r ?? data.scale);
+      }
       if (data.type === 'PONG') {
         const ping = Date.now() - data.t;
         this.pingMs = ping;
@@ -1007,7 +1053,7 @@
       }
 
       if (data.type === 'TICK') {
-        const R = this.arenaRadius;
+        const R = this.baseRadius;
         // Server sends normalized position and velocity
         const serverX = data.b.x * R;
         const serverY = data.b.y * R;
@@ -1117,6 +1163,8 @@
 
     startOnlineMatch() {
       this.mode = GameMode.ONLINE_1V1;
+      Object.assign(this.ball, { x: 0, y: 0, vx: 0, vy: 0, trail: [] });
+      this.targetBall = { x: 0, y: 0 };
       this.isPaused = false;
       this.modeScreen.classList.remove('active');
       this.gameScreen.classList.add('active');
@@ -1144,6 +1192,7 @@
     }
 
     leaveMatch() {
+      this.destroyPeer();
       this.stopPing();
       if (this.pingBadge) this.pingBadge.style.display = 'none';
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -1154,11 +1203,70 @@
       this.myRole = null;
     }
 
+    changeSpeed(value) {
+      const previous = this.speedMultiplier;
+      this.setSpeed(value);
+      if (previous === this.speedMultiplier || this.mode !== GameMode.ONLINE_1V1) return;
+      const message = { type: 'SET_SPEED', multiplier: this.speedMultiplier };
+      if (this.peerConn?.open) {
+        if (this.isHost) message.type = 'SPEED_UPDATE';
+        this.peerConn.send(JSON.stringify(message));
+      } else if (this.ws?.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify(message));
+      }
+    }
+
+    setSpeed(value) {
+      if (!Number.isFinite(value)) return;
+      const multiplier = Math.max(0.5, Math.min(2.5, value));
+      if (multiplier === this.speedMultiplier) return;
+      // Preserve the rally's accumulated acceleration and heading.
+      const ratio = multiplier / this.speedMultiplier;
+      this.ball.vx *= ratio;
+      this.ball.vy *= ratio;
+      this.ball.currentSpeed *= ratio;
+      this.speedMultiplier = multiplier;
+      this.speedSlider.value = multiplier;
+      this.speedSlider.setAttribute('aria-valuetext', multiplier.toFixed(1) + ' times');
+      this.speedValue.textContent = multiplier.toFixed(1) + 'x';
+      this.speedDown.disabled = multiplier <= 0.5;
+      this.speedUp.disabled = multiplier >= 2.5;
+    }
+
+    sendArenaSize() {
+      this.peerConn.send(JSON.stringify({ type: 'ARENA_SIZE', r: this.arenaScale }));
+    }
+
+    clampToArena(point) {
+      const limit = this.arenaRadius - this.ball.radius - 2;
+      const distance = Math.hypot(point.x, point.y);
+      if (distance > limit) {
+        point.x *= limit / distance;
+        point.y *= limit / distance;
+      }
+    }
+
+    setArenaSize(scale) {
+      if (!Number.isFinite(scale)) return;
+      this.arenaScale = Math.max(0.55, Math.min(1.15, scale));
+      const radius = this.baseRadius * this.arenaScale;
+      if (radius < this.arenaRadius) {
+        this.ball.trail.length = 0;
+      }
+      this.arenaRadius = radius;
+      this.clampToArena(this.ball);
+      this.clampToArena(this.targetBall);
+      const label = Math.round(this.arenaScale * 100) + '%';
+      this.arenaSlider.value = this.arenaScale;
+      this.arenaSlider.setAttribute('aria-valuetext', label);
+      this.arenaValue.textContent = label;
+    }
+
     resizeCanvas() {
       if (!this.container) return;
       const rect = this.container.getBoundingClientRect();
-      const width = Math.max(rect.width || this.container.clientWidth || window.innerWidth || 600, 200);
-      const height = Math.max(rect.height || this.container.clientHeight || (window.innerHeight - 150) || 500, 200);
+      const { width, height } = rect;
+      if (!width || !height) return;
 
       this.dpr = Math.min(window.devicePixelRatio || 1, 2);
       this.canvas.width = Math.floor(width * this.dpr);
@@ -1170,8 +1278,10 @@
       this.cx = width / 2;
       this.cy = height / 2;
 
-      this.arenaRadius = Math.max(160, Math.min(width, height) * 0.485);
-      this.ball.radius = Math.max(9, this.arenaRadius * 0.034);
+      // Reserve space for the largest selectable ring.
+      this.baseRadius = Math.min(width, height) * 0.485 / 1.15;
+      this.ball.radius = Math.max(5, this.baseRadius * 0.035);
+      this.setArenaSize(this.arenaScale);
     }
 
     setMode(mode) {
@@ -1218,7 +1328,7 @@
       this.ball.x = 0;
       this.ball.y = 0;
       this.ball.baseSpeed = 350;
-      this.ball.currentSpeed = this.ball.baseSpeed;
+      this.ball.currentSpeed = this.ball.baseSpeed * this.speedMultiplier;
       this.ball.trail = [];
       this.rallyCount = 0;
       this.rallyTextEl.textContent = `RALLY: 0`;
@@ -1292,6 +1402,35 @@
       this.updatePaddles(dt);
 
       if (this.mode === GameMode.ONLINE_1V1) {
+        if (this.peerConn && this.isHost) {
+          if (this.hostPlaying && this.peerConn.open) {
+            this.updateBall(dt);
+            const now = Date.now();
+            if (now - this.lastInputSendTime >= 16) {
+              this.lastInputSendTime = now;
+              const { x, y, vx, vy } = this.ball;
+              const R = this.baseRadius;
+              this.peerConn.send(JSON.stringify({
+                type: 'TICK', multiplier: this.speedMultiplier,
+                b: { x: x / R, y: y / R, vx: vx / R, vy: vy / R },
+                p1: this.leftPaddle.angle, p2: this.rightPaddle.angle,
+                score: [this.leftScore, this.rightScore], rally: this.rallyCount
+              }));
+            }
+          }
+        } else {
+          this.updateRemoteBall(dt);
+        }
+      } else {
+        this.updateBall(dt);
+      }
+
+      this.particles.update(dt);
+      this.shakeIntensity *= this.shakeDecay;
+      if (this.shakeIntensity < 0.2) this.shakeIntensity = 0;
+    }
+
+    updateRemoteBall(dt) {
         // Project ball forward with its velocity + smooth correction towards extrapolated server target
         this.ball.x += this.ball.vx * dt;
         this.ball.y += this.ball.vy * dt;
@@ -1301,6 +1440,7 @@
         const errY = this.targetBall.y - this.ball.y;
         this.ball.x += errX * Math.min(1, 15 * dt);
         this.ball.y += errY * Math.min(1, 15 * dt);
+        this.clampToArena(this.ball);
 
         this.ball.trail.push({ x: this.ball.x, y: this.ball.y });
         if (this.ball.trail.length > this.ball.maxTrail) {
@@ -1309,21 +1449,12 @@
 
         // Send local input to server at 60 Hz
         const now = Date.now();
-        if (now - this.lastInputSendTime > 16 && this.ws && this.ws.readyState === WebSocket.OPEN) {
+        const connection = this.peerConn?.open ? this.peerConn : this.ws;
+        if (now - this.lastInputSendTime >= 16 && (connection?.open || connection?.readyState === WebSocket.OPEN)) {
           this.lastInputSendTime = now;
           const myAngle = this.myRole === 'p1' ? this.leftPaddle.angle : this.rightPaddle.angle;
-          this.ws.send(JSON.stringify({ type: 'INPUT', angle: parseFloat(myAngle.toFixed(4)) }));
+          connection.send(JSON.stringify({ type: 'INPUT', angle: parseFloat(myAngle.toFixed(4)) }));
         }
-      } else {
-        // Offline: Local physics simulation
-        this.updateBall(dt);
-      }
-
-      this.particles.update(dt);
-      if (this.shakeIntensity > 0) {
-        this.shakeIntensity *= this.shakeDecay;
-        if (this.shakeIntensity < 0.2) this.shakeIntensity = 0;
-      }
     }
 
     updatePaddles(dt) {
@@ -1331,6 +1462,8 @@
       const keySpeed = 3.6;
 
       if (this.mode === GameMode.ONLINE_1V1) {
+        const opponent = this.myRole === 'p1' ? this.rightPaddle : this.leftPaddle;
+        opponent.angle += (opponent.targetAngle - opponent.angle) * Math.min(1, 18 * dt);
         // Online Match: Player controls their assigned paddle
         if (this.myRole === 'p1') {
           if (this.keys.ArrowUp || this.keys.KeyW) this.leftPaddle.targetAngle += keySpeed * dt;
@@ -1464,7 +1597,10 @@
       this.ball.x = Math.cos(hitAngle) * safeRadius;
       this.ball.y = Math.sin(hitAngle) * safeRadius;
 
-      this.ball.currentSpeed = Math.min(this.ball.currentSpeed * 1.05 + 14, 960);
+      this.ball.currentSpeed = Math.min(
+        this.ball.currentSpeed * 1.05 + 14 * this.speedMultiplier,
+        960 * this.speedMultiplier
+      );
       this.rallyCount++;
       this.rallyTextEl.textContent = `RALLY: ${this.rallyCount}`;
 
@@ -1518,7 +1654,7 @@
         this.triggerHitFeedback('GOAL! +1', '#00e5ff');
       } else {
         this.rightScore++;
-        this.triggerHitFeedback('CPU POINT!', '#ff1744');
+        this.triggerHitFeedback(this.mode === GameMode.ONLINE_1V1 ? 'RED POINT!' : 'CPU POINT!', '#ff1744');
       }
 
       this.updateScoreboard(scoringPlayer);

@@ -1,6 +1,16 @@
 {
+  "scripts": {
+    "build:web": "node build-web.js",
+    "cap:sync": "npm run build:web && cap sync android",
+    "apk:debug": "npm run cap:sync && cd android && gradlew.bat assembleDebug"
+  },
   "dependencies": {
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/core": "^8.7.1",
     "peerjs": "^1.5.5",
     "ws": "^8.22.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.7.1"
   }
 }

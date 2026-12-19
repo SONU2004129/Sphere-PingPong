@@ -53,6 +53,7 @@ class GameRoom {
 
     // Normalized circular arena coordinates: radius R = 1.0
     this.arenaRadius = 1.0;
+    this.speedMultiplier = 1;
     this.paddleArcLength = 0.42;
     this.paddleThickness = 0.05;
     this.goalSpan = 1.12;
@@ -98,7 +99,9 @@ class GameRoom {
 
   startCountdown() {
     this.status = 'COUNTDOWN';
-    this.broadcast({ type: 'MATCH_FOUND', code: this.code });
+    this.broadcast({
+      type: 'MATCH_FOUND', code: this.code, r: this.arenaRadius, multiplier: this.speedMultiplier
+    });
 
     let count = 3;
     const timer = setInterval(() => {
@@ -126,7 +129,7 @@ class GameRoom {
   resetBall(direction = 1) {
     this.ball.x = 0;
     this.ball.y = 0;
-    this.ball.currentSpeed = this.ball.baseSpeed;
+    this.ball.currentSpeed = this.ball.baseSpeed * this.speedMultiplier;
     this.rally = 0;
     this.isPausedForGoal = false;
 
@@ -194,7 +197,10 @@ class GameRoom {
     this.ball.x = Math.cos(hitAngle) * safeRadius;
     this.ball.y = Math.sin(hitAngle) * safeRadius;
 
-    this.ball.currentSpeed = Math.min(this.ball.currentSpeed * 1.05 + 0.05, 3.2);
+    this.ball.currentSpeed = Math.min(
+      this.ball.currentSpeed * 1.05 + 0.05 * this.speedMultiplier,
+      3.2 * this.speedMultiplier
+    );
     this.rally++;
 
     const angularDiff = Math.atan2(Math.sin(hitAngle - paddleAngle), Math.cos(hitAngle - paddleAngle));
@@ -264,10 +270,38 @@ class GameRoom {
     }, 1200);
   }
 
+  setSpeed(value) {
+    if (!Number.isFinite(value)) return;
+    const multiplier = Math.max(0.5, Math.min(2.5, value));
+    const ratio = multiplier / this.speedMultiplier;
+    this.ball.vx *= ratio;
+    this.ball.vy *= ratio;
+    this.ball.currentSpeed *= ratio;
+    this.speedMultiplier = multiplier;
+    this.broadcast({ type: 'SPEED_UPDATE', multiplier });
+  }
+
+  setArenaSize(scale) {
+    if (!Number.isFinite(scale)) return;
+    const radius = Math.max(0.55, Math.min(1.15, scale));
+    if (radius < this.arenaRadius) {
+      const limit = radius - this.ball.radius - 0.005;
+      const distance = Math.hypot(this.ball.x, this.ball.y);
+      if (distance > limit) {
+        this.ball.x *= limit / distance;
+        this.ball.y *= limit / distance;
+      }
+    }
+    this.arenaRadius = radius;
+    this.broadcast({ type: 'ARENA_SIZE', r: radius, scale: radius });
+  }
+
   broadcastState() {
     if (this.status !== 'PLAYING') return;
     this.broadcast({
       type: 'TICK',
+      multiplier: this.speedMultiplier,
+      r: this.arenaRadius,
       b: {
         x: parseFloat(this.ball.x.toFixed(4)),
         y: parseFloat(this.ball.y.toFixed(4)),
@@ -366,6 +400,16 @@ wss.on('connection', (ws) => {
           return;
         }
         room.addPlayer(ws);
+        return;
+      }
+
+      if (data.type === 'SET_SPEED' && ws.room) {
+        ws.room.setSpeed(data.multiplier);
+        return;
+      }
+
+      if (data.type === 'SET_ARENA_SIZE' && ws.room) {
+        ws.room.setArenaSize(data.scale ?? data.r);
         return;
       }
 

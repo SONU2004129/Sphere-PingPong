@@ -1,0 +1,14 @@
+{
+  "name": "Sphere PingPong",
+  "short_name": "Sphere Pong",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#06080e",
+  "background_color": "#06080e",
+  "icons": [{
+    "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%2306080e'/%3E%3Ccircle cx='50' cy='50' r='36' fill='none' stroke='%232b4764' stroke-width='3'/%3E%3Cpath d='M21 29Q7 50 21 71' fill='none' stroke='%2300e5ff' stroke-width='9' stroke-linecap='round'/%3E%3Cpath d='M79 29Q93 50 79 71' fill='none' stroke='%23ff1744' stroke-width='9' stroke-linecap='round'/%3E%3Ccircle cx='50' cy='50' r='11' fill='white'/%3E%3C/svg%3E",
+    "sizes": "any",
+    "type": "image/svg+xml"
+  }]
+}

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Sphere PingPong</string>
+    <string name="title_activity_main">Sphere PingPong</string>
+    <string name="package_name">com.meghnath.spherepingpong</string>
+    <string name="custom_url_scheme">com.meghnath.spherepingpong</string>
+</resources>
