@@ -4,6 +4,16 @@ A high-performance, real-time 360° circular pong game re-engineered with an **a
 
 ---
 
+## 📲 Download for Android
+
+**[Download Sphere PingPong for Android (.apk)](https://github.com/SONU2004129/Sphere-PingPong/raw/refs/heads/main/downloads/Sphere-PingPong-debug.apk)**
+
+Android 7.0 or newer · 4.0 MB · Debug build
+
+Open the downloaded APK on your phone and tap **Install**. Both CPU modes work offline. Online multiplayer requires an internet connection.
+
+---
+
 ## 🌐 Real-Time Online Multiplayer Architecture
 
 1. **Authoritative 60 FPS Server Loop**:
@@ -28,7 +38,7 @@ A high-performance, real-time 360° circular pong game re-engineered with an **a
 
 ---
 
-## 📱 How to Play on Android / Across Devices
+## 📱 Play in a Browser over Local Wi-Fi
 
 1. Start the server on your PC:
    ```bash
